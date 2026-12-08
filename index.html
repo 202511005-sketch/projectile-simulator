@@ -1,0 +1,229 @@
+<div id="projectile-app" style="font-family:Arial,sans-serif;max-width:900px;margin:auto;color:#263445;background:#f4f7fb;padding:16px;border-radius:16px;">
+<h2 style="margin:0 0 5px;">포물선 운동 시뮬레이터</h2>
+<p style="margin:0 0 14px;color:#607080;font-size:13px;">발사 조건을 바꾸며 운동 궤적과 속도 변화를 관찰해 보자.</p>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-bottom:14px;">
+<label>발사 높이 <b id="hv"></b> m<input id="h" type="range" min="0" max="20" step="0.5" value="2" style="width:100%"></label>
+<label>초기 속력 <b id="vv"></b> m/s<input id="v" type="range" min="5" max="35" step="1" value="20" style="width:100%"></label>
+<label>발사각 <b id="av"></b>°<input id="a" type="range" min="5" max="85" step="1" value="45" style="width:100%"></label>
+<label>중력가속도 <b id="gv"></b> m/s²<input id="g" type="range" min="1" max="20" step="0.1" value="9.8" style="width:100%"></label>
+</div>
+
+<div style="background:white;border-radius:12px;padding:8px;border:1px solid #dce4ed;">
+<canvas id="scene" style="width:100%;display:block;" height="430"></canvas>
+<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;padding:5px 8px;color:#536273;">
+<span>● 현재 공의 궤적</span><span style="color:#e69b35;">┄ 30° 비교</span><span style="color:#299b82;">┄ 45° 비교</span><span style="color:#9271d4;">┄ 60° 비교</span>
+</div>
+</div>
+
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+<button id="play">▶ 재생</button><button id="pause">Ⅱ 일시정지</button><button id="reset">↺ 초기화</button>
+<span style="margin-left:auto;font-weight:bold;" id="status">대기 중</span>
+</div>
+
+<label style="display:block;margin-bottom:12px;">운동 시간<input id="time" type="range" min="0" max="1000" value="0" style="width:100%"></label>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;">
+<div style="background:white;padding:12px;border-radius:10px;">시간<br><b id="tval">0.00 s</b></div>
+<div style="background:white;padding:12px;border-radius:10px;">수평 위치<br><b id="xval">0.00 m</b></div>
+<div style="background:white;padding:12px;border-radius:10px;">수직 위치<br><b id="yval">0.00 m</b></div>
+<div style="background:white;padding:12px;border-radius:10px;">수평 속도<br><b id="vxval">0.00 m/s</b></div>
+<div style="background:white;padding:12px;border-radius:10px;">수직 속도<br><b id="vyval">0.00 m/s</b></div>
+<div style="background:white;padding:12px;border-radius:10px;">최고 높이<br><b id="maxval">0.00 m</b></div>
+</div>
+<p id="info" style="font-size:13px;color:#607080;margin:12px 2px 0;"></p>
+</div>
+
+<style>
+#projectile-app button{border:0;border-radius:8px;padding:10px 15px;background:#263f5b;color:white;font-weight:bold;cursor:pointer}
+#projectile-app button:hover{background:#42658b}
+#projectile-app input{accent-color:#3478c7}
+#projectile-app label{font-size:13px;font-weight:600}
+</style>
+
+<script>
+(() => {
+ const root=document.getElementById('projectile-app');
+ if(!root || root.dataset.ready)return;
+ root.dataset.ready='1';
+ const el=id=>root.querySelector('#'+id);
+ const canvas=el('scene'),ctx=canvas.getContext('2d');
+ let playing=false,time=0,last=0,frame=null,rotation=0,rollDistance=0,landed=false;
+
+ const get=()=>({h:+el('h').value,v:+el('v').value,a:+el('a').value*Math.PI/180,g:+el('g').value});
+ function flight(p){
+   const vy=p.v*Math.sin(p.a);
+   return (vy+Math.sqrt(vy*vy+2*p.g*p.h))/p.g;
+ }
+ function point(p,t){
+   return {x:p.v*Math.cos(p.a)*t,y:p.h+p.v*Math.sin(p.a)*t-p.g*t*t/2};
+ }
+ function updateLabels(){
+   el('hv').textContent=el('h').value;
+   el('vv').textContent=el('v').value;
+   el('av').textContent=el('a').value;
+   el('gv').textContent=el('g').value;
+ }
+ function arrow(x1,y1,x2,y2,color){
+   ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2.5;
+   ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+   const ang=Math.atan2(y2-y1,x2-x1),size=8;
+   ctx.beginPath();ctx.moveTo(x2,y2);
+   ctx.lineTo(x2-size*Math.cos(ang-.5),y2-size*Math.sin(ang-.5));
+   ctx.lineTo(x2-size*Math.cos(ang+.5),y2-size*Math.sin(ang+.5));
+   ctx.closePath();ctx.fill();
+ }
+ function draw(){
+   const p=get(),T=flight(p);
+   const current=point(p,Math.min(time,T));
+   const maxY=p.h+(p.v*Math.sin(p.a))**2/(2*p.g);
+   const range=p.v*Math.cos(p.a)*T;
+   const W=canvas.clientWidth||800,H=430,dpr=window.devicePixelRatio||1;
+   canvas.width=W*dpr;canvas.height=H*dpr;
+   ctx.setTransform(dpr,0,0,dpr,0,0);
+   ctx.clearRect(0,0,W,H);
+   const left=55,right=25,top=25,bottom=48;
+   const sx=(W-left-right)/Math.max(range*1.12,5);
+   const sy=(H-top-bottom)/Math.max(maxY*1.25,5);
+   const scale=Math.min(sx,sy),ox=left,oy=H-bottom;
+   const X=x=>ox+x*scale,Y=y=>oy-y*scale;
+
+   ctx.fillStyle='#fbfdff';ctx.fillRect(0,0,W,H);
+   ctx.strokeStyle='#e7edf3';ctx.lineWidth=1;
+   for(let x=0;x<=range*1.15;x+=5){
+     ctx.beginPath();ctx.moveTo(X(x),top);ctx.lineTo(X(x),oy);ctx.stroke();
+     ctx.fillStyle='#718096';ctx.font='11px Arial';ctx.fillText(x.toFixed(0),X(x)-5,oy+17);
+   }
+   for(let y=0;y<=maxY*1.2;y+=5){
+     ctx.beginPath();ctx.moveTo(ox,Y(y));ctx.lineTo(W-right,Y(y));ctx.stroke();
+     ctx.fillStyle='#718096';ctx.fillText(y.toFixed(0),ox-25,Y(y)+4);
+   }
+   ctx.fillStyle='#536273';ctx.font='12px Arial';
+   ctx.fillText('수평 거리 (m)',W/2-35,H-8);
+   ctx.save();ctx.translate(14,H/2);ctx.rotate(-Math.PI/2);ctx.fillText('높이 (m)',0,0);ctx.restore();
+
+   ctx.fillStyle='#dfe9df';ctx.fillRect(ox,oy,W-ox-right,10);
+   ctx.strokeStyle='#809b83';ctx.lineWidth=2;
+   ctx.beginPath();ctx.moveTo(ox,oy);ctx.lineTo(W-right,oy);ctx.stroke();
+
+   ctx.fillStyle='#65788d';ctx.fillRect(X(0)-9,Y(p.h)+8,18,oy-Y(p.h)-8);
+   ctx.save();ctx.translate(X(0),Y(p.h));ctx.rotate(-p.a);
+   ctx.fillStyle='#344f6b';ctx.fillRect(-4,-5,38,10);ctx.restore();
+
+   [30,45,60].forEach((deg,i)=>{
+     const q={h:p.h,v:p.v,a:deg*Math.PI/180,g:p.g},tq=flight(q);
+     const colors=['#e69b35','#299b82','#9271d4'];
+     ctx.strokeStyle=colors[i];ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();
+     for(let j=0;j<=100;j++){
+       const z=point(q,tq*j/100);
+       if(j===0)ctx.moveTo(X(z.x),Y(z.y));else ctx.lineTo(X(z.x),Y(z.y));
+     }
+     ctx.stroke();ctx.setLineDash([]);
+   });
+
+   ctx.strokeStyle='#2677d5';ctx.lineWidth=3;ctx.beginPath();
+   for(let j=0;j<=120;j++){
+     const z=point(p,T*j/120);
+     if(j===0)ctx.moveTo(X(z.x),Y(z.y));else ctx.lineTo(X(z.x),Y(z.y));
+   }
+   ctx.stroke();
+
+   const landedNow=time>=T;
+   const ballX=landedNow?current.x+rollDistance:current.x;
+   const ballY=landedNow?0:current.y;
+
+   ctx.fillStyle='rgba(30,50,70,0.16)';
+   ctx.beginPath();ctx.ellipse(X(ballX),oy+3,12,3,0,0,Math.PI*2);ctx.fill();
+
+   if(!landedNow){
+     const vx=p.v*Math.cos(p.a),vy=p.v*Math.sin(p.a)-p.g*time;
+     arrow(X(current.x),Y(current.y),X(current.x)+vx*1.5,Y(current.y),'#e28a32');
+     arrow(X(current.x),Y(current.y),X(current.x),Y(current.y)-vy*1.5,'#239b80');
+   }
+
+   // 회전하는 공과 표면 무늬
+   const radius=10;
+   ctx.save();
+   ctx.translate(X(ballX),Y(ballY)+ (landedNow?0:0));
+   ctx.rotate(rotation);
+   const grad=ctx.createRadialGradient(-4,-5,1,0,0,radius);
+   grad.addColorStop(0,'#ffffff');
+   grad.addColorStop(.25,'#58a9ff');
+   grad.addColorStop(1,'#1761ad');
+   ctx.fillStyle=grad;
+   ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.fill();
+   ctx.strokeStyle='rgba(255,255,255,0.95)';ctx.lineWidth=2;
+   ctx.beginPath();ctx.arc(0,0,7,-Math.PI/2,Math.PI/2);ctx.stroke();
+   ctx.beginPath();ctx.arc(0,0,7,Math.PI/2,Math.PI*1.5);ctx.stroke();
+   ctx.restore();
+
+   el('tval').textContent=time.toFixed(2)+' s';
+   el('xval').textContent=current.x.toFixed(2)+' m';
+   el('yval').textContent=Math.max(0,current.y).toFixed(2)+' m';
+   el('vxval').textContent=(p.v*Math.cos(p.a)).toFixed(2)+' m/s';
+   el('vyval').textContent=(p.v*Math.sin(p.a)-p.g*time).toFixed(2)+' m/s';
+   el('maxval').textContent=maxY.toFixed(2)+' m';
+   el('time').value=Math.round(time/T*1000);
+   el('info').textContent='총 비행 시간: '+T.toFixed(2)+'초 | 수평 도달 거리: '+range.toFixed(2)+'m | 화살표: 수평 속도(주황), 수직 속도(초록)';
+ }
+ function stop(){
+   playing=false;
+   if(frame!==null)cancelAnimationFrame(frame);
+   frame=null;
+ }
+ function animate(now){
+   if(!playing)return;
+   if(!last)last=now;
+   const dt=Math.min((now-last)/1000,.04);
+   last=now;
+   const p=get(),T=flight(p);
+   if(time<T){
+     const vx=p.v*Math.cos(p.a);
+     time+=dt;
+     rotation+=vx*dt/10;
+     if(time>=T){
+       time=T;landed=true;
+       el('status').textContent='착지 후 구르는 중';
+     }
+   }else if(rollDistance<1.5){
+     const rollSpeed=Math.max(0,1.5-rollDistance)*1.8;
+     rollDistance+=rollSpeed*dt;
+     rotation+=rollSpeed*dt/10;
+   }else{
+     stop();el('status').textContent='운동 완료';
+   }
+   draw();
+   if(playing)frame=requestAnimationFrame(animate);
+ }
+ el('play').onclick=()=>{
+   if(time>=flight(get()) && rollDistance>=1.5){
+     time=0;rotation=0;rollDistance=0;landed=false;
+   }
+   if(!playing){
+     playing=true;last=0;el('status').textContent='재생 중';
+     frame=requestAnimationFrame(animate);
+   }
+ };
+ el('pause').onclick=()=>{
+   stop();el('status').textContent='일시정지';
+ };
+ el('reset').onclick=()=>{
+   stop();time=0;rotation=0;rollDistance=0;landed=false;
+   draw();el('status').textContent='초기화 완료';
+ };
+ ['h','v','a','g'].forEach(id=>{
+   el(id).addEventListener('input',()=>{
+     stop();time=0;rotation=0;rollDistance=0;landed=false;
+     updateLabels();draw();el('status').textContent='조건 변경됨';
+   });
+ });
+ el('time').addEventListener('input',()=>{
+   stop();time=flight(get())*(+el('time').value/1000);
+   rotation=get().v*Math.cos(get().a)*time/10;
+   rollDistance=0;landed=false;
+   draw();el('status').textContent='시간 조절 중';
+ });
+ window.addEventListener('resize',draw);
+ updateLabels();draw();
+})();
+</script>
